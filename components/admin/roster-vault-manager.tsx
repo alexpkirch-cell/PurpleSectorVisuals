@@ -20,6 +20,7 @@ import {
   rotateRosterVaultPlayerPasscode,
   updateRosterVaultGalleryTier,
   updateRosterVaultPlayer,
+  updateRosterVaultPlayerPhotoDisplayName,
   updateRosterVaultTeam,
   type RosterVaultPlayer,
   type RosterVaultPrintProduct,
@@ -217,6 +218,19 @@ export function RosterVaultManager({
     }
   }
 
+  async function createPlayerFromUploadName(displayName: string) {
+    if (!selectedTeam) throw new Error("Choose a team or event first.")
+    const created = await createRosterVaultPlayer({ teamId: selectedTeam.id, displayName, jerseyNumber: "TBD" })
+    try {
+      const refreshed = await listRosterVaultPlayers(selectedTeam.id)
+      setPlayers(refreshed)
+      setPlayersLoadedFor(selectedTeam.id)
+    } catch (error) {
+      toast.error(error instanceof Error ? `Player created, but the roster could not refresh: ${error.message}` : "Player created, but the roster could not refresh.")
+    }
+    return created
+  }
+
   async function handleAddPlayer(formData: FormData) {
     if (!selectedTeam) return
     startTransition(async () => {
@@ -397,7 +411,12 @@ export function RosterVaultManager({
             onTeamChange={(updated) => setTeams((current) => current.map((team) => team.id === updated.id ? updated : team))}
           />
 
-          <RosterVaultTeamFolder key={`folder-${selectedTeam.id}`} teamId={selectedTeam.id} players={players.map((player) => ({ id: player.id, display_name: player.display_name }))} />
+          <RosterVaultTeamFolder
+            key={`folder-${selectedTeam.id}`}
+            teamId={selectedTeam.id}
+            players={players.map((player) => ({ id: player.id, display_name: player.display_name, jersey_number: player.jersey_number }))}
+            createPlayerFromName={createPlayerFromUploadName}
+          />
 
           <section className="flex flex-col gap-4 rounded-xl border border-border bg-card p-5" aria-labelledby="gallery-tiers-heading">
             <div>
@@ -540,9 +559,11 @@ export function RosterVaultManager({
                         <RosterVaultPhotoManager
                           ownerKey={player.id}
                           storagePrefix={player.id}
+                          fixedPlayerId={player.id}
                           photos={photos}
                           onPhotosChange={setPhotos}
                           createRecord={(input) => createRosterVaultPlayerPhoto({ playerId: player.id, ...input })}
+                          updateRecord={updateRosterVaultPlayerPhotoDisplayName}
                           deleteRecord={deleteRosterVaultPlayerPhoto}
                           reload={() => listRosterVaultPhotosAdmin(player.id)}
                         />

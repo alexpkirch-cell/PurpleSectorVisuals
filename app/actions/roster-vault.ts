@@ -84,6 +84,8 @@ export type RosterVaultPrintProduct = {
 export type RosterVaultPhoto = {
   id: string
   player_id: string
+  original_filename: string
+  display_name: string
   alt_text: string
   sort_order: number
   /** Signed admin-only URL of the clean grid thumbnail, or the original when no thumbnail exists. */
@@ -101,6 +103,13 @@ export type RosterLoginState = { error?: string }
 
 function cleanName(value: unknown, maxLength: number) {
   return typeof value === "string" ? value.trim().replace(/\s+/g, " ").slice(0, maxLength) : ""
+}
+
+function safeOriginalFilename(value: unknown) {
+  if (typeof value !== "string") throw new Error("Original filename is required.")
+  const fileName = value.replace(/[\\/]/g, "").replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 255)
+  if (!fileName) throw new Error("Original filename is required.")
+  return fileName
 }
 
 function validCoverUrl(value: unknown) {
@@ -384,7 +393,7 @@ function pathsToRemove(photo: StoredPhotoPaths) {
 export async function listRosterVaultPhotosAdmin(playerId: string) {
   await requireAdmin()
   const { rows } = await sql<Omit<RosterVaultPhoto, "image_url"> & StoredPhotoPaths>`
-    SELECT id, player_id, alt_text, sort_order, thumb_path, original_path
+    SELECT id, player_id, original_filename, display_name, alt_text, sort_order, thumb_path, original_path
     FROM public.roster_vault_player_photos
     WHERE player_id = ${playerId}
     ORDER BY sort_order ASC, created_at ASC
@@ -393,6 +402,8 @@ export async function listRosterVaultPhotosAdmin(playerId: string) {
   return rows.map((row, index): RosterVaultPhoto => ({
     id: row.id,
     player_id: row.player_id,
+    original_filename: row.original_filename,
+    display_name: row.display_name,
     alt_text: row.alt_text,
     sort_order: row.sort_order,
     image_url: urls[index],
@@ -403,7 +414,8 @@ export async function createRosterVaultPlayerPhoto(input: {
   playerId: string
   originalPath: string
   thumbPath?: string | null
-  altText?: string
+  originalFilename: string
+  displayName: string
 }) {
   await requireAdmin()
   const { rows: playerRows } = await sql<{ id: string }>`
@@ -416,14 +428,23 @@ export async function createRosterVaultPlayerPhoto(input: {
     SELECT COALESCE(MAX(sort_order), -1)::int + 1 AS next_order
     FROM public.roster_vault_player_photos WHERE player_id = ${input.playerId}
   `
-  const altText = cleanName(input.altText, 160)
+  const originalFilename = safeOriginalFilename(input.originalFilename)
+  const displayName = cleanName(input.displayName, 160) || originalFilename.replace(/\.[^.]+$/, "")
   const { rows } = await sql<{ id: string; sort_order: number }>`
-    INSERT INTO public.roster_vault_player_photos (player_id, original_path, thumb_path, alt_text, sort_order)
-    VALUES (${input.playerId}, ${originalPath}, ${thumbPath}, ${altText}, ${orderRows[0].next_order})
+    INSERT INTO public.roster_vault_player_photos (player_id, original_path, thumb_path, original_filename, display_name, alt_text, sort_order)
+    VALUES (${input.playerId}, ${originalPath}, ${thumbPath}, ${originalFilename}, ${displayName}, ${displayName}, ${orderRows[0].next_order})
     RETURNING id, sort_order
   `
   revalidatePath("/admin/roster-vault")
   return rows[0]
+}
+
+export async function updateRosterVaultPlayerPhotoDisplayName(id: string, value: string) {
+  await requireAdmin()
+  const displayName = cleanName(value, 160)
+  if (!displayName) throw new Error("Enter a photo label.")
+  await sql`UPDATE public.roster_vault_player_photos SET display_name = ${displayName}, alt_text = ${displayName} WHERE id = ${id}`
+  revalidatePath("/admin/roster-vault")
 }
 
 export async function deleteRosterVaultPlayerPhoto(id: string) {
@@ -454,7 +475,7 @@ export type RosterVaultTeamPhoto = Omit<RosterVaultPhoto, "player_id">
 export async function listRosterVaultTeamPhotosAdmin(teamId: string): Promise<RosterVaultTeamPhoto[]> {
   await requireAdmin()
   const { rows } = await sql<Omit<RosterVaultTeamPhoto, "image_url"> & StoredPhotoPaths>`
-    SELECT id, alt_text, sort_order, thumb_path, original_path
+    SELECT id, original_filename, display_name, alt_text, sort_order, thumb_path, original_path
     FROM public.roster_vault_team_photos
     WHERE team_id = ${teamId}
     ORDER BY sort_order ASC, created_at ASC
@@ -462,6 +483,8 @@ export async function listRosterVaultTeamPhotosAdmin(teamId: string): Promise<Ro
   const urls = await signAdminPhotoUrls(rows)
   return rows.map((row, index): RosterVaultTeamPhoto => ({
     id: row.id,
+    original_filename: row.original_filename,
+    display_name: row.display_name,
     alt_text: row.alt_text,
     sort_order: row.sort_order,
     image_url: urls[index],
@@ -472,7 +495,8 @@ export async function createRosterVaultTeamPhoto(input: {
   teamId: string
   originalPath: string
   thumbPath?: string | null
-  altText?: string
+  originalFilename: string
+  displayName: string
 }) {
   await requireAdmin()
   const { rows: teamRows } = await sql<{ id: string }>`SELECT id FROM public.roster_vault_teams WHERE id = ${input.teamId} LIMIT 1`
@@ -483,14 +507,23 @@ export async function createRosterVaultTeamPhoto(input: {
     SELECT COALESCE(MAX(sort_order), -1)::int + 1 AS next_order
     FROM public.roster_vault_team_photos WHERE team_id = ${input.teamId}
   `
-  const altText = cleanName(input.altText, 160)
+  const originalFilename = safeOriginalFilename(input.originalFilename)
+  const displayName = cleanName(input.displayName, 160) || originalFilename.replace(/\.[^.]+$/, "")
   const { rows } = await sql<{ id: string; sort_order: number }>`
-    INSERT INTO public.roster_vault_team_photos (team_id, original_path, thumb_path, alt_text, sort_order)
-    VALUES (${input.teamId}, ${originalPath}, ${thumbPath}, ${altText}, ${orderRows[0].next_order})
+    INSERT INTO public.roster_vault_team_photos (team_id, original_path, thumb_path, original_filename, display_name, alt_text, sort_order)
+    VALUES (${input.teamId}, ${originalPath}, ${thumbPath}, ${originalFilename}, ${displayName}, ${displayName}, ${orderRows[0].next_order})
     RETURNING id, sort_order
   `
   revalidatePath("/admin/roster-vault")
   return rows[0]
+}
+
+export async function updateRosterVaultTeamPhotoDisplayName(id: string, value: string) {
+  await requireAdmin()
+  const displayName = cleanName(value, 160)
+  if (!displayName) throw new Error("Enter a photo label.")
+  await sql`UPDATE public.roster_vault_team_photos SET display_name = ${displayName}, alt_text = ${displayName} WHERE id = ${id}`
+  revalidatePath("/admin/roster-vault")
 }
 
 export async function deleteRosterVaultTeamPhoto(id: string) {
@@ -693,16 +726,17 @@ export async function createRosterVaultPlayer(input: {
     SELECT COALESCE(MAX(sort_order), -1)::int + 1 AS next_order
     FROM public.roster_vault_players WHERE team_id = ${input.teamId}
   `
-  await sql`
+  const { rows: createdRows } = await sql<{ id: string }>`
     INSERT INTO public.roster_vault_players (
       team_id, display_name, jersey_number, cover_image_url, sort_order, tier_id,
       passcode_display, passcode_salt, passcode_hash, passcode_lookup_hash
     ) VALUES (
       ${input.teamId}, ${displayName}, ${jerseyNumber}, ${coverImageUrl}, ${rows[0].next_order}, ${input.tierId ?? null},
       ${credentials.passcode}, ${credentials.salt}, ${credentials.hash}, ${credentials.lookupHash}
-    )
+    ) RETURNING id
   `
   revalidatePath("/admin/roster-vault")
+  return { playerId: createdRows[0].id, username: displayName, passcode: credentials.passcode }
 }
 
 export async function rotateRosterVaultPlayerPasscode(playerId: string) {
@@ -892,10 +926,9 @@ export async function getRosterVaultData() {
 /** Only unlocked photos ever reach the browser. Both URLs are short-lived signed links to clean, unmodified files. */
 export type RosterGalleryPhoto = {
   id: string
+  displayName: string
   altText: string
-  /** Grid image: the clean thumbnail when one exists, otherwise the original. */
   imageUrl: string
-  /** The clean original, signed to download as an attachment. */
   downloadUrl: string
   fileName: string
 }
@@ -921,7 +954,14 @@ export type RosterGalleryView = {
   printProducts: Pick<RosterVaultPrintProduct, "id" | "name" | "price_cents">[]
 }
 
-type GalleryPhotoRow = { id: string; thumb_path: string | null; original_path: string; alt_text: string }
+type GalleryPhotoRow = {
+  id: string
+  thumb_path: string | null
+  original_path: string
+  original_filename: string
+  display_name: string
+  alt_text: string
+}
 
 /** Signs clean files for unlocked photos only. Locked photos are filtered out before any URL is created. */
 async function signUnlockedGalleryPhotos(rows: GalleryPhotoRow[], unlocked: (id: string) => boolean, label: string) {
@@ -936,15 +976,31 @@ async function signUnlockedGalleryPhotos(rows: GalleryPhotoRow[], unlocked: (id:
   )
   if (displayError || !displayUrls || displayUrls.length !== unlockedRows.length) throw new Error("Could not open the gallery.")
 
-  return Promise.all(unlockedRows.map(async (photo, index): Promise<RosterGalleryPhoto> => {
+  const usedNames = new Set<string>()
+  const fileNames = unlockedRows.map((photo, index) => {
     const extension = photo.original_path.split(".").pop()?.toLowerCase() || "jpg"
-    const fileName = `${baseName}-${String(index + 1).padStart(2, "0")}.${extension}`
+    const fallback = `${baseName}-${String(index + 1).padStart(2, "0")}.${extension}`
+    const safe = safeOriginalFilename(photo.original_filename || fallback)
+    const dot = safe.lastIndexOf(".")
+    const stem = dot > 0 ? safe.slice(0, dot) : safe
+    const ext = dot > 0 ? safe.slice(dot) : `.${extension}`
+    let candidate = `${stem}${ext}`
+    let suffix = 2
+    while (usedNames.has(candidate.toLocaleLowerCase())) candidate = `${stem} (${suffix++})${ext}`
+    usedNames.add(candidate.toLocaleLowerCase())
+    return candidate
+  })
+
+  return Promise.all(unlockedRows.map(async (photo, index): Promise<RosterGalleryPhoto> => {
+    const fileName = fileNames[index]
+    const displayName = cleanName(photo.display_name, 160) || cleanName(photo.alt_text, 160) || `${label}, gallery photo ${index + 1}`
     const { data, error } = await storage.createSignedUrl(photo.original_path, 3600, { download: fileName })
     const imageUrl = displayUrls[index]?.signedUrl
     if (error || !data?.signedUrl || !imageUrl) throw new Error("Could not open the gallery.")
     return {
       id: photo.id,
-      altText: photo.alt_text || `${label}, gallery photo ${index + 1}`,
+      displayName,
+      altText: displayName,
       imageUrl,
       downloadUrl: data.signedUrl,
       fileName,
@@ -985,7 +1041,7 @@ export async function getRosterGalleryView(playerId: string): Promise<RosterGall
 
   const [{ rows: photoRows }, { rows: printProducts }] = await Promise.all([
     sql<GalleryPhotoRow>`
-      SELECT id, thumb_path, original_path, alt_text
+      SELECT id, thumb_path, original_path, original_filename, display_name, alt_text
       FROM public.roster_vault_player_photos
       WHERE player_id = ${playerId}
       ORDER BY sort_order ASC, created_at ASC
@@ -1028,7 +1084,7 @@ export async function getRosterTeamFolderView(): Promise<RosterGalleryView | nul
   const paidPhotoIds = allUnlocked ? new Set<string>() : await listPaidPhotoIds(session.id, "team")
 
   const { rows: photoRows } = await sql<GalleryPhotoRow>`
-    SELECT id, thumb_path, original_path, alt_text
+    SELECT id, thumb_path, original_path, original_filename, display_name, alt_text
     FROM public.roster_vault_team_photos
     WHERE team_id = ${session.team_id}
     ORDER BY sort_order ASC, created_at ASC
