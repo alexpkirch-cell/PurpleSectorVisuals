@@ -102,8 +102,8 @@ export async function startRosterPrintCheckout(input: {
         FROM public.roster_vault_print_products
         WHERE team_id = ${player.team_id} AND is_active = true AND id = ANY(${productIds}::uuid[])
       `,
-      sql<{ id: string; original_path: string; alt_text: string }>`
-        SELECT id, original_path, alt_text
+      sql<{ id: string; original_path: string; display_name: string }>`
+        SELECT id, original_path, display_name
         FROM public.roster_vault_player_photos
         WHERE player_id = ${player.id} AND id = ANY(${photoIds}::uuid[])
       `,
