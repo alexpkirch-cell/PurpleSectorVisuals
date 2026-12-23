@@ -4,6 +4,7 @@ import { useState } from "react"
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
 import {
+  AppWindow,
   Briefcase,
   BookUser,
   FileBarChart,
@@ -35,6 +36,7 @@ const navLinks: NavLink[] = [
   { href: "/admin/operations", label: "Operations", icon: Briefcase },
   { href: "/admin/clients", label: "Client Directory", icon: BookUser },
   { href: "/admin/reports", label: "Reports & Search", icon: FileBarChart },
+  { href: "/admin/apps", label: "Apps", icon: AppWindow },
 ]
 
 const eventLink: NavLink = { href: "/admin/event-upload", label: "Event Uploads", icon: ScanFace }
